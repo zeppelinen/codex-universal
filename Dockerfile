@@ -1,7 +1,14 @@
 FROM ubuntu:24.04
 
+# BuildKit automatically sets these
+ARG TARGETARCH
+ARG TARGETOS
+
 ENV LANG="C.UTF-8"
 ENV HOME=/root
+
+ENV HELMFILE_VERSION=v1.1.5
+
 
 ### BASE ###
 
@@ -163,20 +170,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG SWIFT_VERSION=6.1
 
 # Install swift.
-RUN mkdir /tmp/swiftly \
-    && cd /tmp/swiftly \
-    && curl -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz \
-    && tar zxf swiftly-$(uname -m).tar.gz \
-    && ./swiftly init --quiet-shell-followup -y \
-    && echo '. ~/.local/share/swiftly/env.sh' >> /etc/profile \
-    && bash -lc "swiftly install --use ${SWIFT_VERSION}" \
-    && rm -rf /tmp/swiftly
+RUN #mkdir /tmp/swiftly \
+#    && cd /tmp/swiftly \
+#    && curl -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz \
+#    && tar zxf swiftly-$(uname -m).tar.gz \
+#    && ./swiftly init --quiet-shell-followup -y \
+#    && echo '. ~/.local/share/swiftly/env.sh' >> /etc/profile \
+#    && bash -lc "swiftly install --use ${SWIFT_VERSION}" \
+#    && rm -rf /tmp/swiftly
 
 ### RUBY ###
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ruby-full \
-    && rm -rf /var/lib/apt/lists/*
+RUN #apt-get update && apt-get install -y --no-install-recommends \
+#        ruby-full \
+#    && rm -rf /var/lib/apt/lists/*
 
 ### RUST ###
 
@@ -221,6 +228,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gnupg \
     && rm -rf /var/lib/apt/lists/* \
     && bash -c "$(wget -O - https://apt.llvm.org/llvm.sh)"
+
+### KUBERNETES TOOLS ###
+
+# Install kubectl
+RUN curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.32/deb/Release.key | gpg --dearmor -o /usr/share/keyrings/kubernetes-archive-keyring.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/kubernetes-archive-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.33/deb/ /" > /etc/apt/sources.list.d/kubernetes.list \
+    && apt-get update && apt-get install -y kubectl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install helm
+RUN curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+# Install kustomize
+RUN curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+
+# Install helmfile
+# Download the correct binary for the target arch
+RUN curl -L \
+    "https://github.com/helmfile/helmfile/releases/download/${HELMFILE_VERSION}/helmfile_${HELMFILE_VERSION#v}_${TARGETOS}_${TARGETARCH}.tar.gz" \
+    -o /tmp/helmfile.tar.gz \
+ && tar -xzf /tmp/helmfile.tar.gz -C /usr/local/bin helmfile \
+ && rm /tmp/helmfile.tar.gz
 
 ### SETUP SCRIPTS ###
 

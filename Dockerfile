@@ -124,8 +124,6 @@ RUN git -c advice.detachedHead=0 clone --branch ${NVM_VERSION} --depth 1 https:/
     && echo 'source $NVM_DIR/nvm.sh' >> /etc/profile \
     && echo "prettier\neslint\ntypescript" > $NVM_DIR/default-packages \
     && . $NVM_DIR/nvm.sh \
-    && nvm install 18 \
-    && nvm install 20 \
     && nvm install 22 \
     && nvm alias default $NODE_VERSION \
     && corepack enable \

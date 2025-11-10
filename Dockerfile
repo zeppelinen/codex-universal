@@ -58,7 +58,9 @@ RUN apt-get update \
         libxml2-dev \
         libz3-dev \
         make \
+        vim \
         moreutils \
+        iproute2 \
         netcat-openbsd \
         openssh-client \
         pkg-config \
@@ -74,6 +76,7 @@ RUN apt-get update \
         unixodbc-dev \
         unzip \
         uuid-dev \
+        vim \
         xz-utils \
         zip \
         zlib1g \
@@ -100,8 +103,9 @@ ENV PIPX_BIN_DIR=/root/.local/bin
 ENV PATH=$PIPX_BIN_DIR:$PATH
 RUN apt-get update && apt-get install -y pipx \
     && rm -rf /var/lib/apt/lists/* \
-    && pipx install poetry uv \
-    # Preinstall common packages for each version
+    && pipx install poetry uv openai go-task-bin\
+    && pipx ensurepath \
+    && export PATH="$PATH:/root/.local/bin" \
     && for pyv in $(ls ${PYENV_ROOT}/versions/); do \
         ${PYENV_ROOT}/versions/$pyv/bin/pip install --upgrade pip ruff black mypy pyright isort; \
     done
@@ -121,13 +125,13 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 ENV COREPACK_ENABLE_AUTO_PIN=0
 ENV COREPACK_ENABLE_STRICT=0
 RUN git -c advice.detachedHead=0 clone --branch ${NVM_VERSION} --depth 1 https://github.com/nvm-sh/nvm.git "${NVM_DIR}" \
-    && echo 'source $NVM_DIR/nvm.sh' >> /etc/profile \
+    && echo 'source /root/.nvm/nvm.sh' >> /root/.bashrc \
     && echo "prettier\neslint\ntypescript" > $NVM_DIR/default-packages \
     && . $NVM_DIR/nvm.sh \
     && nvm install 22 \
     && nvm alias default $NODE_VERSION \
     && corepack enable \
-    && corepack install -g yarn pnpm npm
+    && corepack install -g yarn pnpm npm @openai/codex
 
 ### BUN ###
 
@@ -137,12 +141,16 @@ ENV BUN_INSTALL=/root/.bun
 ENV PATH="$BUN_INSTALL/bin:$PATH"
 
 RUN mkdir -p "$BUN_INSTALL/bin" \
-    && curl -L --fail "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64-baseline.zip" \
-        -o /tmp/bun.zip \
+    && if [ "$TARGETARCH" = "arm64" ]; then \
+         BUN_ZIP="bun-linux-aarch64.zip"; BUN_DIR="bun-linux-aarch64"; \
+       else \
+         BUN_ZIP="bun-linux-x64-baseline.zip"; BUN_DIR="bun-linux-x64-baseline"; \
+       fi \
+    && curl -L --fail "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_ZIP}" -o /tmp/bun.zip \
     && unzip -q /tmp/bun.zip -d "$BUN_INSTALL/bin" \
-    && mv "$BUN_INSTALL/bin/bun-linux-x64-baseline/bun" "$BUN_INSTALL/bin/bun" \
+    && mv "$BUN_INSTALL/bin/${BUN_DIR}/bun" "$BUN_INSTALL/bin/bun" \
     && chmod +x "$BUN_INSTALL/bin/bun" \
-    && rm -rf "$BUN_INSTALL/bin/bun-linux-x64-baseline" /tmp/bun.zip \
+    && rm -rf "$BUN_INSTALL/bin/${BUN_DIR}" /tmp/bun.zip \
     && echo 'export BUN_INSTALL=/root/.bun' >> /etc/profile \
     && echo 'export PATH="$BUN_INSTALL/bin:$PATH"' >> /etc/profile
 
@@ -168,7 +176,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG SWIFT_VERSION=6.1
 
 # Install swift.
-RUN #mkdir /tmp/swiftly \
+# RUN #mkdir /tmp/swiftly \
 #    && cd /tmp/swiftly \
 #    && curl -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz \
 #    && tar zxf swiftly-$(uname -m).tar.gz \
@@ -179,34 +187,44 @@ RUN #mkdir /tmp/swiftly \
 
 ### RUBY ###
 
-RUN #apt-get update && apt-get install -y --no-install-recommends \
+# RUN #apt-get update && apt-get install -y --no-install-recommends \
 #        ruby-full \
 #    && rm -rf /var/lib/apt/lists/*
 
 ### RUST ###
 
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-        sh -s -- -y --profile minimal \
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
     && . "$HOME/.cargo/env" \
-    && rustup show
+    && rustup show && \
+    echo 'source $HOME/.cargo/env' >> /root/.bashrc
 
 ### GO ###
 
-ARG GO_VERSION=1.23.8
-ARG GO_DOWNLOAD_SHA256=45b87381172a58d62c977f27c4683c8681ef36580abecd14fd124d24ca306d3f
+ARG GO_VERSION=1.24.9
 
 # Go defaults GOROOT to /usr/local/go - we just need to update PATH
 ENV PATH=/usr/local/go/bin:$HOME/go/bin:$PATH
-RUN mkdir /tmp/go \
-    && cd /tmp/go \
-    && curl -O https://dl.google.com/go/go${GO_VERSION}.linux-amd64.tar.gz \
-    && echo "${GO_DOWNLOAD_SHA256} *go${GO_VERSION}.linux-amd64.tar.gz" | sha256sum --check - \
-    && tar -C /usr/local -xzf go${GO_VERSION}.linux-amd64.tar.gz \
-    && rm -rf /tmp/go
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) GO_TARBALL_ARCH=amd64 ;; \
+      arm64) GO_TARBALL_ARCH=arm64 ;; \
+      *) echo "Unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    tmpdir="$(mktemp -d)"; cd "$tmpdir"; \
+    curl -fSLO "https://dl.google.com/go/go${GO_VERSION}.linux-${GO_TARBALL_ARCH}.tar.gz"; \
+    rm -rf /usr/local/go; \
+    tar -C /usr/local -xzf "go${GO_VERSION}.linux-${GO_TARBALL_ARCH}.tar.gz"; \
+    rm -rf "$tmpdir"; \
+    echo 'export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"' >> /root/.bashrc
 
 ### BAZEL ###
 
-RUN curl -L --fail https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-amd64 -o /usr/local/bin/bazelisk \
+RUN case "$TARGETARCH" in \
+      amd64) BAZELISK_ARCH=amd64 ;; \
+      arm64) BAZELISK_ARCH=arm64 ;; \
+      *) echo "Unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -L --fail "https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-${BAZELISK_ARCH}" -o /usr/local/bin/bazelisk \
     && chmod +x /usr/local/bin/bazelisk \
     && ln -s /usr/local/bin/bazelisk /usr/local/bin/bazel
 
@@ -241,13 +259,13 @@ RUN curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm
 # Install kustomize
 RUN curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
 
-# Install helmfile
-# Download the correct binary for the target arch
+# Install helmfile (already arch-aware)
 RUN curl -L \
     "https://github.com/helmfile/helmfile/releases/download/${HELMFILE_VERSION}/helmfile_${HELMFILE_VERSION#v}_${TARGETOS}_${TARGETARCH}.tar.gz" \
     -o /tmp/helmfile.tar.gz \
  && tar -xzf /tmp/helmfile.tar.gz -C /usr/local/bin helmfile \
  && rm /tmp/helmfile.tar.gz
+
 
 ### SETUP SCRIPTS ###
 

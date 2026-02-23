@@ -1,278 +1,182 @@
 FROM ubuntu:24.04
 
-# BuildKit automatically sets these
-ARG TARGETARCH
-ARG TARGETOS
+ARG NODE_MAJOR=22
+ARG DOTNET_SDK_VERSION=10.0
+ARG GRADLE_VERSION=8.10.2
 
-ENV LANG="C.UTF-8"
-ENV HOME=/root
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    HOME=/root \
+    GOPATH=/root/go \
+    BUN_INSTALL=/root/.bun \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_PREFIX=/root/.npm-global \
+    JAVA_HOME=/usr/lib/jvm/default-java \
+    GRADLE_HOME=/opt/gradle
 
-ENV HELMFILE_VERSION=v1.1.5
+ENV PATH=/root/.bun/bin:/root/.npm-global/bin:/root/.yarn/bin:/root/go/bin:${GRADLE_HOME}/bin:/root/.local/bin:${PATH}
 
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-### BASE ###
-
+# Base tooling + compilers + common headers/libs used by language ecosystems.
 RUN apt-get update \
     && apt-get upgrade -y \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        binutils \
-        sudo \
-        build-essential \
-        bzr \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
         curl \
-        default-libmysqlclient-dev \
-        dnsutils \
-        gettext \
+        wget \
+        gnupg2 \
+        dirmngr \
+        lsb-release \
+        software-properties-common \
+        apt-transport-https \
         git \
         git-lfs \
-        gnupg2 \
-        inotify-tools \
-        iputils-ping \
+        openssh-client \
         jq \
-        libbz2-dev \
-        libc6 \
+        vim \
+        ripgrep \
+        unzip \
+        zip \
+        xz-utils \
+        sudo \
+        build-essential \
+        gcc \
+        g++ \
+        clang \
+        llvm \
+        lld \
+        make \
+        cmake \
+        ninja-build \
+        pkg-config \
+        gdb \
         libc6-dev \
-        libcurl4-openssl-dev \
-        libdb-dev \
-        libedit2 \
+        zlib1g-dev \
+        libssl-dev \
         libffi-dev \
-        libgcc-13-dev \
-        libgcc1 \
-        libgdbm-compat-dev \
-        libgdbm-dev \
-        libgdiplus \
-        libgssapi-krb5-2 \
-        liblzma-dev \
-        libncurses-dev \
-        libncursesw5-dev \
-        libnss3-dev \
-        libpq-dev \
-        libpsl-dev \
-        libpython3-dev \
+        libbz2-dev \
         libreadline-dev \
         libsqlite3-dev \
-        libssl-dev \
-        libstdc++-13-dev \
-        libunwind8 \
-        libuuid1 \
+        liblzma-dev \
+        libncurses-dev \
         libxml2-dev \
-        libz3-dev \
-        make \
-        vim \
-        moreutils \
-        iproute2 \
-        netcat-openbsd \
-        openssh-client \
-        pkg-config \
-        protobuf-compiler \
-        python3-pip \
-        ripgrep \
-        rsync \
-        software-properties-common \
-        sqlite3 \
-        swig3.0 \
+        libcurl4-openssl-dev \
+        libdb-dev \
+        libgdbm-dev \
+        libgdbm-compat-dev \
+        libnss3-dev \
+        libedit-dev \
         tk-dev \
-        tzdata \
-        unixodbc-dev \
-        unzip \
         uuid-dev \
-        vim \
-        xz-utils \
-        zip \
-        zlib1g \
-        zlib1g-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-### PYTHON ###
-
-ARG PYENV_VERSION=v2.5.5
-ARG PYTHON_VERSION=3.11.12
-
-# Install pyenv
-ENV PYENV_ROOT=/root/.pyenv
-ENV PATH=$PYENV_ROOT/bin:$PATH
-RUN git -c advice.detachedHead=0 clone --branch ${PYENV_VERSION} --depth 1 https://github.com/pyenv/pyenv.git "${PYENV_ROOT}" \
-    && echo 'export PYENV_ROOT="$HOME/.pyenv"' >> /etc/profile \
-    && echo 'export PATH="$$PYENV_ROOT/shims:$PYENV_ROOT/bin:$PATH"' >> /etc/profile \
-    && echo 'eval "$(pyenv init - bash)"' >> /etc/profile \
-    && cd ${PYENV_ROOT} && src/configure && make -C src \
-    && pyenv install 3.10 3.11.12 3.12 3.13 \
-    && pyenv global ${PYTHON_VERSION}
-# Install pipx for common global package managers (e.g. poetry)
-ENV PIPX_BIN_DIR=/root/.local/bin
-ENV PATH=$PIPX_BIN_DIR:$PATH
-RUN apt-get update && apt-get install -y pipx \
-    && rm -rf /var/lib/apt/lists/* \
-    && pipx install poetry uv openai go-task-bin\
-    && pipx ensurepath \
-    && export PATH="$PATH:/root/.local/bin" \
-    && for pyv in $(ls ${PYENV_ROOT}/versions/); do \
-        ${PYENV_ROOT}/versions/$pyv/bin/pip install --upgrade pip ruff black mypy pyright isort; \
-    done
-# Reduce the verbosity of uv - impacts performance of stdout buffering
-ENV UV_NO_PROGRESS=1
-
-### NODE ###
-
-ARG NVM_VERSION=v0.40.2
-ARG NODE_VERSION=22
-
-ENV NVM_DIR=/root/.nvm
-# Corepack tries to do too much - disable some of its features:
-# https://github.com/nodejs/corepack/blob/main/README.md
-ENV COREPACK_DEFAULT_TO_LATEST=0
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-ENV COREPACK_ENABLE_AUTO_PIN=0
-ENV COREPACK_ENABLE_STRICT=0
-RUN git -c advice.detachedHead=0 clone --branch ${NVM_VERSION} --depth 1 https://github.com/nvm-sh/nvm.git "${NVM_DIR}" \
-    && echo 'source /root/.nvm/nvm.sh' >> /root/.bashrc \
-    && echo "prettier\neslint\ntypescript" > $NVM_DIR/default-packages \
-    && . $NVM_DIR/nvm.sh \
-    && nvm install 22 \
-    && nvm alias default $NODE_VERSION \
-    && corepack enable \
-    && corepack install -g yarn pnpm npm @openai/codex
-
-### BUN ###
-
-ARG BUN_VERSION=1.2.14
-
-ENV BUN_INSTALL=/root/.bun
-ENV PATH="$BUN_INSTALL/bin:$PATH"
-
-RUN mkdir -p "$BUN_INSTALL/bin" \
-    && if [ "$TARGETARCH" = "arm64" ]; then \
-         BUN_ZIP="bun-linux-aarch64.zip"; BUN_DIR="bun-linux-aarch64"; \
-       else \
-         BUN_ZIP="bun-linux-x64-baseline.zip"; BUN_DIR="bun-linux-x64-baseline"; \
-       fi \
-    && curl -L --fail "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_ZIP}" -o /tmp/bun.zip \
-    && unzip -q /tmp/bun.zip -d "$BUN_INSTALL/bin" \
-    && mv "$BUN_INSTALL/bin/${BUN_DIR}/bun" "$BUN_INSTALL/bin/bun" \
-    && chmod +x "$BUN_INSTALL/bin/bun" \
-    && rm -rf "$BUN_INSTALL/bin/${BUN_DIR}" /tmp/bun.zip \
-    && echo 'export BUN_INSTALL=/root/.bun' >> /etc/profile \
-    && echo 'export PATH="$BUN_INSTALL/bin:$PATH"' >> /etc/profile
-
-### JAVA ###
-
-ARG JAVA_VERSION=21
-ARG GRADLE_VERSION=8.14
-ARG GRADLE_DOWNLOAD_SHA256=61ad310d3c7d3e5da131b76bbf22b5a4c0786e9d892dae8c1658d4b484de3caa
-
-ENV GRADLE_HOME=/opt/gradle
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        openjdk-${JAVA_VERSION}-jdk \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -LO "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" \
-    && echo "${GRADLE_DOWNLOAD_SHA256} *gradle-${GRADLE_VERSION}-bin.zip" | sha256sum --check - \
-    && unzip gradle-${GRADLE_VERSION}-bin.zip \
-    && rm gradle-${GRADLE_VERSION}-bin.zip \
-    && mv "gradle-${GRADLE_VERSION}" "${GRADLE_HOME}/" \
-    && ln -s "${GRADLE_HOME}/bin/gradle" /usr/bin/gradle
-
-### SWIFT ###
-
-ARG SWIFT_VERSION=6.1
-
-# Install swift.
-# RUN #mkdir /tmp/swiftly \
-#    && cd /tmp/swiftly \
-#    && curl -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz \
-#    && tar zxf swiftly-$(uname -m).tar.gz \
-#    && ./swiftly init --quiet-shell-followup -y \
-#    && echo '. ~/.local/share/swiftly/env.sh' >> /etc/profile \
-#    && bash -lc "swiftly install --use ${SWIFT_VERSION}" \
-#    && rm -rf /tmp/swiftly
-
-### RUBY ###
-
-# RUN #apt-get update && apt-get install -y --no-install-recommends \
-#        ruby-full \
-#    && rm -rf /var/lib/apt/lists/*
-
-### RUST ###
-
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
-    && . "$HOME/.cargo/env" \
-    && rustup show && \
-    echo 'source $HOME/.cargo/env' >> /root/.bashrc
-
-### GO ###
-
-ARG GO_VERSION=1.24.9
-
-# Go defaults GOROOT to /usr/local/go - we just need to update PATH
-ENV PATH=/usr/local/go/bin:$HOME/go/bin:$PATH
-RUN set -eux; \
-    case "$TARGETARCH" in \
-      amd64) GO_TARBALL_ARCH=amd64 ;; \
-      arm64) GO_TARBALL_ARCH=arm64 ;; \
-      *) echo "Unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
-    esac; \
-    tmpdir="$(mktemp -d)"; cd "$tmpdir"; \
-    curl -fSLO "https://dl.google.com/go/go${GO_VERSION}.linux-${GO_TARBALL_ARCH}.tar.gz"; \
-    rm -rf /usr/local/go; \
-    tar -C /usr/local -xzf "go${GO_VERSION}.linux-${GO_TARBALL_ARCH}.tar.gz"; \
-    rm -rf "$tmpdir"; \
-    echo 'export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"' >> /root/.bashrc
-
-### BAZEL ###
-
-RUN case "$TARGETARCH" in \
-      amd64) BAZELISK_ARCH=amd64 ;; \
-      arm64) BAZELISK_ARCH=arm64 ;; \
-      *) echo "Unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
-    esac \
-    && curl -L --fail "https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-${BAZELISK_ARCH}" -o /usr/local/bin/bazelisk \
-    && chmod +x /usr/local/bin/bazelisk \
-    && ln -s /usr/local/bin/bazelisk /usr/local/bin/bazel
-
-### LLVM ###
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        git \
-        cmake \
-        ccache \
+        unixodbc-dev \
+        default-libmysqlclient-dev \
+        libpq-dev \
         python3 \
-        ninja-build \
-        nasm \
-        yasm \
-        gawk \
-        lsb-release \
-        wget \
-        software-properties-common \
-        gnupg \
-    && rm -rf /var/lib/apt/lists/* \
-    && bash -c "$(wget -O - https://apt.llvm.org/llvm.sh)"
-
-### KUBERNETES TOOLS ###
-
-# Install kubectl
-RUN curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.32/deb/Release.key | gpg --dearmor -o /usr/share/keyrings/kubernetes-archive-keyring.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/kubernetes-archive-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.33/deb/ /" > /etc/apt/sources.list.d/kubernetes.list \
-    && apt-get update && apt-get install -y kubectl \
+        python3-dev \
+        python3-pip \
+        python3-venv \
+        pipx \
     && rm -rf /var/lib/apt/lists/*
 
-# Install helm
-RUN curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+# Golang
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends golang-go \
+    && rm -rf /var/lib/apt/lists/*
 
-# Install kustomize
-RUN curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+# Go tools
+RUN go install github.com/go-task/task/v3/cmd/task@latest \
+    && ln -sf /root/go/bin/task /usr/local/bin/task
 
-# Install helmfile (already arch-aware)
-RUN curl -L \
-    "https://github.com/helmfile/helmfile/releases/download/${HELMFILE_VERSION}/helmfile_${HELMFILE_VERSION#v}_${TARGETOS}_${TARGETARCH}.tar.gz" \
-    -o /tmp/helmfile.tar.gz \
- && tar -xzf /tmp/helmfile.tar.gz -C /usr/local/bin helmfile \
- && rm /tmp/helmfile.tar.gz
+# Java for Android builds: JDK 17 + Maven + Gradle.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-17-jdk maven \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o /tmp/gradle.zip \
+    && unzip -q /tmp/gradle.zip -d /opt \
+    && mv "/opt/gradle-${GRADLE_VERSION}" "${GRADLE_HOME}" \
+    && ln -sf "${GRADLE_HOME}/bin/gradle" /usr/local/bin/gradle \
+    && rm -f /tmp/gradle.zip
 
+# .NET SDK from Microsoft's Ubuntu 24.04 repository.
+RUN wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O /tmp/packages-microsoft-prod.deb \
+    && dpkg -i /tmp/packages-microsoft-prod.deb \
+    && rm -f /tmp/packages-microsoft-prod.deb \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends dotnet-sdk-${DOTNET_SDK_VERSION} \
+    && rm -rf /var/lib/apt/lists/*
 
-### SETUP SCRIPTS ###
+# PHP 8.4 + common extensions + Composer.
+RUN add-apt-repository -y ppa:ondrej/php \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        php8.4-cli \
+        php8.4-common \
+        php8.4-dev \
+        php8.4-bcmath \
+        php8.4-curl \
+        php8.4-gd \
+        php8.4-intl \
+        php8.4-mbstring \
+        php8.4-mysql \
+        php8.4-pgsql \
+        php8.4-readline \
+        php8.4-soap \
+        php8.4-sqlite3 \
+        php8.4-xml \
+        php8.4-zip \
+        php8.4-opcache \
+    && curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php \
+    && php8.4 /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer \
+    && rm -f /tmp/composer-setup.php \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY setup_universal.sh /opt/codex/setup_universal.sh
-RUN chmod +x /opt/codex/setup_universal.sh
+# Bun runtime (arch-agnostic installer).
+RUN curl -fsSL https://bun.sh/install | bash
 
-COPY entrypoint.sh /opt/entrypoint.sh
-RUN chmod +x /opt/entrypoint.sh
+# Node.js + npm + yarn.
+RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
+    && corepack enable \
+    && corepack prepare yarn@stable --activate \
+    && mkdir -p /root/.npm-global/bin /root/.yarn/bin \
+    && echo 'export BUN_INSTALL="/root/.bun"' >> /root/.bashrc \
+    && echo 'export PATH="/root/.bun/bin:/root/.npm-global/bin:/root/.yarn/bin:/root/go/bin:/opt/gradle/bin:$PATH"' >> /root/.bashrc \
+    && rm -rf /var/lib/apt/lists/*
 
-ENTRYPOINT  ["/opt/entrypoint.sh"]
+# Kubernetes tools: kubectl, kubectx, helm.
+RUN KUBECTL_VERSION="$(curl -fsSL https://dl.k8s.io/release/stable.txt)" \
+    && curl -fsSLo /tmp/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/$(dpkg --print-architecture)/kubectl" \
+    && install -m 0755 /tmp/kubectl /usr/local/bin/kubectl \
+    && rm -f /tmp/kubectl \
+    && curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash \
+    && git clone --depth 1 https://github.com/ahmetb/kubectx /opt/kubectx \
+    && ln -sf /opt/kubectx/kubectx /usr/local/bin/kubectx \
+    && ln -sf /opt/kubectx/kubens /usr/local/bin/kubens \
+    && rm -rf /var/lib/apt/lists/* /tmp/*
+
+# Cloud and release tooling: awscli, gcloud, sentry-cli.
+RUN apt-get update \
+    && curl -fsSLo /tmp/awscliv2.zip "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" \
+    && unzip -q /tmp/awscliv2.zip -d /tmp \
+    && /tmp/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli --update \
+    && rm -rf /tmp/aws /tmp/awscliv2.zip \
+    && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+        | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+        > /etc/apt/sources.list.d/google-cloud-sdk.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends google-cloud-cli \
+    && curl -sL https://sentry.io/get-cli/ | bash \
+    && rm -rf /var/lib/apt/lists/* /tmp/*
+
+# Install AI CLIs with Bun.
+RUN bun add -g @openai/codex @google/gemini-cli @anthropic-ai/claude-code
+
+WORKDIR /code
+
+CMD ["bash"]

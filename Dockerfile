@@ -3,6 +3,7 @@ FROM ubuntu:24.04
 ARG NODE_MAJOR=22
 ARG DOTNET_SDK_VERSION=10.0
 ARG GRADLE_VERSION=8.10.2
+ARG HELMFILE_VERSION=1.1.7
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -80,6 +81,7 @@ RUN apt-get update \
         python3-pip \
         python3-venv \
         pipx \
+        ansible \
     && rm -rf /var/lib/apt/lists/*
 
 # Golang
@@ -148,12 +150,22 @@ RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
     && echo 'export PATH="/root/.bun/bin:/root/.npm-global/bin:/root/.yarn/bin:/root/go/bin:/opt/gradle/bin:$PATH"' >> /root/.bashrc \
     && rm -rf /var/lib/apt/lists/*
 
-# Kubernetes tools: kubectl, kubectx, helm.
+# Kubernetes tools: kubectl, kubectx/kubens, helm, helmfile.
 RUN KUBECTL_VERSION="$(curl -fsSL https://dl.k8s.io/release/stable.txt)" \
+    && ARCH="$(dpkg --print-architecture)" \
+    && case "${ARCH}" in \
+        amd64) HELMFILE_ARCH=amd64 ;; \
+        arm64) HELMFILE_ARCH=arm64 ;; \
+        *) echo "Unsupported architecture for helmfile: ${ARCH}" >&2; exit 1 ;; \
+    esac \
     && curl -fsSLo /tmp/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/$(dpkg --print-architecture)/kubectl" \
     && install -m 0755 /tmp/kubectl /usr/local/bin/kubectl \
     && rm -f /tmp/kubectl \
     && curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash \
+    && curl -fsSLo /tmp/helmfile.tar.gz "https://github.com/helmfile/helmfile/releases/download/v${HELMFILE_VERSION}/helmfile_${HELMFILE_VERSION}_linux_${HELMFILE_ARCH}.tar.gz" \
+    && tar -xzf /tmp/helmfile.tar.gz -C /tmp helmfile \
+    && install -m 0755 /tmp/helmfile /usr/local/bin/helmfile \
+    && rm -f /tmp/helmfile /tmp/helmfile.tar.gz \
     && git clone --depth 1 https://github.com/ahmetb/kubectx /opt/kubectx \
     && ln -sf /opt/kubectx/kubectx /usr/local/bin/kubectx \
     && ln -sf /opt/kubectx/kubens /usr/local/bin/kubens \
